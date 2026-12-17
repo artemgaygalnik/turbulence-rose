@@ -1,0 +1,296 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="UTF-8">
+<title>Роза Турбулентности — Интерактивная Модель</title>
+<style>
+  body {
+    margin: 0;
+    background: #0d1117;
+    color: #e6edf3;
+    font-family: system-ui, -apple-system, sans-serif;
+    display: flex;
+    height: 100vh;
+    overflow: hidden;
+  }
+  #controls {
+    width: 340px;
+    padding: 20px;
+    background: #161b22;
+    border-right: 1px solid #30363d;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    box-sizing: border-box;
+  }
+  h2 { margin: 0 0 8px 0; font-size: 18px; color: #58a6ff; }
+  p { margin: 0 0 15px 0; font-size: 13px; color: #8b949e; text-align: center; }
+  #roseCanvas {
+    background: #0d1117;
+    border-radius: 50%;
+    border: 2px solid #30363d;
+    cursor: crosshair;
+  }
+  #status {
+    margin-top: 15px;
+    padding: 12px;
+    background: #0d1117;
+    border: 1px solid #30363d;
+    border-radius: 8px;
+    width: 100%;
+    box-sizing: border-box;
+    font-size: 13px;
+  }
+  .formula { font-weight: bold; color: #7ee787; font-size: 15px; margin-bottom: 4px; }
+  .weights { color: #8b949e; font-family: monospace; font-size: 12px; margin-top: 8px; }
+  #simCanvas { flex: 1; display: block; }
+  button {
+    margin-top: 12px;
+    padding: 8px 16px;
+    background: #238636;
+    color: white;
+    border: none;
+    border-radius: 6px;
+    cursor: pointer;
+    font-weight: 600;
+  }
+  button:hover { background: #2ea043; }
+</style>
+</head>
+<body>
+
+<div id="controls">
+  <h2>Роза Турбулентности</h2>
+  <p>Кликни или потяни точку внутри круга, чтобы задать вектор силы</p>
+  <canvas id="roseCanvas" width="260" height="260"></canvas>
+  <div id="status">
+    <div class="formula" id="stateName">СВ: Гриб + Струя</div>
+    <div id="stateDesc">Наклонный факел с закручиванием фронта</div>
+    <div class="weights" id="weightsText"></div>
+  </div>
+  <button onclick="resetParticles()">Сбросить частицы</button>
+</div>
+
+<canvas id="simCanvas"></canvas>
+
+<script>
+const roseCanvas = document.getElementById('roseCanvas');
+const rCtx = roseCanvas.getContext('2d');
+const simCanvas = document.getElementById('simCanvas');
+const sCtx = simCanvas.getContext('2d');
+
+let width, height;
+function resize() {
+  width = simCanvas.width = window.innerWidth - 340;
+  height = simCanvas.height = window.innerHeight;
+}
+window.addEventListener('resize', resize);
+resize();
+
+// Координаты вектора на розе (-1..1): x > 0 (Вперёд/Струя), y < 0 (Вверх/Гриб)
+let vecX = 0.7;
+let vecY = -0.7;
+let isDragging = false;
+
+const labels = [
+  { text: 'С: ГРИБ', x: 130, y: 18 },
+  { text: 'В: СТРУЯ', x: 222, y: 134 },
+  { text: 'Ю: НАПОР', x: 130, y: 250 },
+  { text: 'З: ПЫЛЕСОС', x: 38, y: 134 },
+  { text: 'СВ', x: 205, y: 55 },
+  { text: 'ЮВ', x: 205, y: 215 },
+  { text: 'ЮЗ', x: 55, y: 215 },
+  { text: 'СЗ', x: 55, y: 55 }
+];
+
+function updateRoseInteraction(e) {
+  const rect = roseCanvas.getBoundingClientRect();
+  const cx = rect.width / 2;
+  const cy = rect.height / 2;
+  let dx = (e.clientX - rect.left - cx) / (cx - 20);
+  let dy = (e.clientY - rect.top - cy) / (cy - 20);
+  const len = Math.hypot(dx, dy);
+  if (len > 1) { dx /= len; dy /= len; }
+  vecX = dx;
+  vecY = dy;
+  updateStatus();
+}
+
+roseCanvas.addEventListener('mousedown', e => { isDragging = true; updateRoseInteraction(e); });
+window.addEventListener('mousemove', e => { if (isDragging) updateRoseInteraction(e); });
+window.addEventListener('mouseup', () => { isDragging = false; });
+
+function getWeights() {
+  return {
+    grib: Math.max(0, -vecY),     // Вверх
+    struya: Math.max(0, vecX),    // Вперёд
+    napor: Math.max(0, vecY),     // Вниз
+    pylesos: Math.max(0, -vecX)   // В себя
+  };
+}
+
+function updateStatus() {
+  const w = getWeights();
+  const angle = Math.atan2(vecY, vecX) * 180 / Math.PI; // -180..180
+  let name = "Центр (Штиль)";
+  let desc = "Баланс уровней";
+  const mag = Math.hypot(vecX, vecY);
+
+  if (mag > 0.15) {
+    if (angle >= -112.5 && angle < -67.5) { name = "С: ГРИБ"; desc = "Подъём и разворот вихревого кольца"; }
+    else if (angle >= -67.5 && angle < -22.5) { name = "СВ: ГРИБ + СТРУЯ"; desc = "Наклонный факел / сносимый поток"; }
+    else if (angle >= -22.5 && angle < 22.5) { name = "В: СТРУЯ"; desc = "Направленный пробой и сдвиговые вихри"; }
+    else if (angle >= 22.5 && angle < 67.5) { name = "ЮВ: НАПОР + СТРУЯ"; desc = "Ударный поток / рикошет от плоскости"; }
+    else if (angle >= 67.5 && angle < 112.5) { name = "Ю: НАПОР"; desc = "Сжатие и растекание по нижнему уровню"; }
+    else if (angle >= 112.5 && angle < 157.5) { name = "ЮЗ: НАПОР + ПЫЛЕСОС"; desc = "Водоворот / сливная воронка"; }
+    else if (angle >= 157.5 || angle < -157.5) { name = "З: ПЫЛЕСОС"; desc = "Сток / втягивание среды в точку разрежения"; }
+    else { name = "СЗ: ГРИБ + ПЫЛЕСОС"; desc = "Смерч / торнадо (втягивание + тяга вверх)"; }
+  }
+
+  document.getElementById('stateName').innerText = name;
+  document.getElementById('stateDesc').innerText = desc;
+  document.getElementById('weightsText').innerText = 
+    `Гриб: ${w.grib.toFixed(2)} | Струя: ${w.struya.toFixed(2)}\nНапор: ${w.napor.toFixed(2)} | Пылесос: ${w.pylesos.toFixed(2)}`;
+}
+
+function drawRose() {
+  rCtx.clearRect(0, 0, 260, 260);
+  const cx = 130, cy = 130;
+
+  // Сетка
+  rCtx.strokeStyle = '#21262d';
+  rCtx.lineWidth = 1;
+  [40, 80, 110].forEach(r => {
+    rCtx.beginPath(); rCtx.arc(cx, cy, r, 0, Math.PI * 2); rCtx.stroke();
+  });
+  rCtx.beginPath();
+  rCtx.moveTo(20, cy); rCtx.lineTo(240, cy);
+  rCtx.moveTo(cx, 20); rCtx.lineTo(cx, 240);
+  rCtx.moveTo(52, 52); rCtx.lineTo(208, 208);
+  rCtx.moveTo(208, 52); rCtx.lineTo(52, 208);
+  rCtx.stroke();
+
+  // Подписи
+  rCtx.fillStyle = '#8b949e';
+  rCtx.font = 'bold 10px sans-serif';
+  rCtx.textAlign = 'center';
+  labels.forEach(l => rCtx.fillText(l.text, l.x, l.y));
+
+  // Вектор
+  const tx = cx + vecX * 110;
+  const ty = cy + vecY * 110;
+  rCtx.strokeStyle = '#58a6ff';
+  rCtx.lineWidth = 3;
+  rCtx.beginPath(); rCtx.moveTo(cx, cy); rCtx.lineTo(tx, ty); rCtx.stroke();
+
+  rCtx.fillStyle = '#7ee787';
+  rCtx.beginPath(); rCtx.arc(tx, ty, 7, 0, Math.PI * 2); rCtx.fill();
+}
+
+// Частицы симуляции
+const NUM_PARTICLES = 900;
+let particles = [];
+
+function resetParticles() {
+  particles = [];
+  for (let i = 0; i < NUM_PARTICLES; i++) {
+    particles.push({
+      x: width / 2 + (Math.random() - 0.5) * 160,
+      y: height / 2 + (Math.random() - 0.5) * 160,
+      vx: 0, vy: 0,
+      age: Math.random() * 150
+    });
+  }
+}
+resetParticles();
+
+// Векторное поле из 4 базовых операторов
+function getField(x, y, t) {
+  const w = getWeights();
+  const cx = width / 2;
+  const cy = height / 2;
+  const dx = x - cx;
+  const dy = y - cy;
+  const dist = Math.hypot(dx, dy) + 1;
+
+  let fx = 0, fy = 0;
+
+  // 1. ГРИБ (подъём вверх + заворачивание в тороидальные вихри по бокам)
+  if (w.grib > 0) {
+    const mushroomCurl = Math.sin(dy * 0.025 + t * 0.05) * (dx * 0.02);
+    const capSpread = dy < -60 ? (dx * 0.03) : (-dx * 0.008);
+    fx += w.grib * (capSpread + mushroomCurl);
+    fy += w.grib * (-2.8 + Math.cos(dx * 0.03) * 0.8);
+  }
+
+  // 2. СТРУЯ (мощный поток вправо + волновая неустойчивость Кельвина-Гельмгольца)
+  if (w.struya > 0) {
+    const jetProfile = Math.exp(-(dy * dy) / 18000);
+    const wave = Math.sin(x * 0.03 - t * 0.12) * 1.6 * jetProfile;
+    fx += w.struya * (3.5 * jetProfile + 0.6);
+    fy += w.struya * wave;
+  }
+
+  // 3. НАПОР (давление вниз + растекание в стороны при приближении к дну)
+  if (w.napor > 0) {
+    const floorDist = Math.max(10, (height - 80) - y);
+    const spread = (120 / floorDist) * Math.sign(dx) * 1.4;
+    fx += w.napor * spread;
+    fy += w.napor * (2.6 * Math.min(1, floorDist / 100));
+  }
+
+  // 4. ПЫЛЕСОС (втягивание в центр + закручивание в воронку)
+  if (w.pylesos > 0) {
+    const pull = 180 / (dist + 30);
+    fx += w.pylesos * (-dx / dist * pull * 2.2 - dy / dist * pull * 1.8);
+    fy += w.pylesos * (-dy / dist * pull * 2.2 + dx / dist * pull * 1.8);
+  }
+
+  return { fx, fy };
+}
+
+let tick = 0;
+function animate() {
+  tick++;
+  drawRose();
+
+  sCtx.fillStyle = 'rgba(13, 17, 23, 0.16)';
+  sCtx.fillRect(0, 0, width, height);
+
+  const w = getWeights();
+  particles.forEach(p => {
+    const f = getField(p.x, p.y, tick);
+    p.vx = p.vx * 0.85 + f.fx * 0.15;
+    p.vy = p.vy * 0.85 + f.fy * 0.15;
+    p.x += p.vx;
+    p.y += p.vy;
+    p.age++;
+
+    // Респавн частиц у источника или по краям
+    if (p.age > 180 || p.x < 0 || p.x > width || p.y < 0 || p.y > height) {
+      p.age = 0;
+      if (w.pylesos > 0.5) {
+        // Для пылесоса спавним по периферии, чтобы было что всасывать
+        const ang = Math.random() * Math.PI * 2;
+        p.x = width / 2 + Math.cos(ang) * 280;
+        p.y = height / 2 + Math.sin(ang) * 280;
+      } else {
+        p.x = width / 2 + (Math.random() - 0.5) * 60;
+        p.y = height / 2 + (Math.random() - 0.5) * 60;
+      }
+      p.vx = 0; p.vy = 0;
+    }
+
+    const speed = Math.hypot(p.vx, p.vy);
+    sCtx.fillStyle = `hsl(${200 - speed * 25}, 90%, 60%)`;
+    sCtx.fillRect(p.x, p.y, 2.2, 2.2);
+  });
+
+  requestAnimationFrame(animate);
+}
+
+updateStatus();
+animate();
+</script>
+</body>
+</html>
