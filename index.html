@@ -22,6 +22,7 @@
     flex-direction: column;
     align-items: center;
     box-sizing: border-box;
+    overflow-y: auto;
   }
   h2 { margin: 0 0 8px 0; font-size: 18px; color: #58a6ff; }
   p { margin: 0 0 15px 0; font-size: 13px; color: #8b949e; text-align: center; }
@@ -30,6 +31,7 @@
     border-radius: 50%;
     border: 2px solid #30363d;
     cursor: crosshair;
+    touch-action: none;
   }
   #status {
     margin-top: 15px;
@@ -42,7 +44,7 @@
     font-size: 13px;
   }
   .formula { font-weight: bold; color: #7ee787; font-size: 15px; margin-bottom: 4px; }
-  .weights { color: #8b949e; font-family: monospace; font-size: 12px; margin-top: 8px; }
+  .weights { color: #8b949e; font-family: monospace; font-size: 12px; margin-top: 8px; white-space: pre-line; }
   #simCanvas { flex: 1; display: block; }
   button {
     margin-top: 12px;
@@ -53,8 +55,18 @@
     border-radius: 6px;
     cursor: pointer;
     font-weight: 600;
+    width: 100%;
   }
   button:hover { background: #2ea043; }
+  button.secondary { background: #1f6feb; }
+  button.secondary:hover { background: #388bfd; }
+  .hint {
+    font-size: 11px;
+    color: #8b949e;
+    margin-top: 6px;
+    text-align: center;
+    line-height: 1.4;
+  }
 </style>
 </head>
 <body>
@@ -68,7 +80,14 @@
     <div id="stateDesc">Наклонный факел с закручиванием фронта</div>
     <div class="weights" id="weightsText"></div>
   </div>
+
   <button onclick="resetParticles()">Сбросить частицы</button>
+  <button class="secondary" onclick="exportFGA()">Экспорт в .FGA (VFX)</button>
+  <button class="secondary" onclick="exportFlowMap()">Экспорт Flow Map (.PNG)</button>
+  <div class="hint">
+    Экспортируется мгновенный срез поля 16×16×2.<br>
+    Волновая неустойчивость не анимируется.
+  </div>
 </div>
 
 <canvas id="simCanvas"></canvas>
@@ -116,9 +135,24 @@ function updateRoseInteraction(e) {
   updateStatus();
 }
 
+// Mouse
 roseCanvas.addEventListener('mousedown', e => { isDragging = true; updateRoseInteraction(e); });
 window.addEventListener('mousemove', e => { if (isDragging) updateRoseInteraction(e); });
 window.addEventListener('mouseup', () => { isDragging = false; });
+
+// Touch
+roseCanvas.addEventListener('touchstart', e => {
+  e.preventDefault();
+  isDragging = true;
+  updateRoseInteraction(e.touches[0]);
+}, { passive: false });
+window.addEventListener('touchmove', e => {
+  if (isDragging) {
+    e.preventDefault();
+    updateRoseInteraction(e.touches[0]);
+  }
+}, { passive: false });
+window.addEventListener('touchend', () => { isDragging = false; });
 
 function getWeights() {
   return {
@@ -149,8 +183,9 @@ function updateStatus() {
 
   document.getElementById('stateName').innerText = name;
   document.getElementById('stateDesc').innerText = desc;
-  document.getElementById('weightsText').innerText = 
-    `Гриб: ${w.grib.toFixed(2)} | Струя: ${w.struya.toFixed(2)}\nНапор: ${w.napor.toFixed(2)} | Пылесос: ${w.pylesos.toFixed(2)}`;
+  document.getElementById('weightsText').innerText =
+    `Гриб: ${w.grib.toFixed(2)} | Струя: ${w.struya.toFixed(2)}\n` +
+    `Напор: ${w.napor.toFixed(2)} | Пылесос: ${w.pylesos.toFixed(2)}`;
 }
 
 function drawRose() {
@@ -187,7 +222,7 @@ function drawRose() {
   rCtx.beginPath(); rCtx.arc(tx, ty, 7, 0, Math.PI * 2); rCtx.fill();
 }
 
-// Частицы симуляции
+// ===== Частицы симуляции =====
 const NUM_PARTICLES = 900;
 let particles = [];
 
@@ -249,6 +284,108 @@ function getField(x, y, t) {
   return { fx, fy };
 }
 
+// ===== Экспорт .FGA =====
+// Нормированное поле: u,v ∈ [0,1]; v=0 -> низ бокса -> низ Canvas
+function getFieldNorm(u, v, t) {
+  const px = u * width;
+  const py = (1 - v) * height;
+  return getField(px, py, t);
+}
+
+function exportFGA() {
+  const resX = 16, resY = 16, resZ = 2;
+  const minX = -100, minY = -100, minZ = -10;
+  const maxX =  100, maxY =  100, maxZ =  10;
+
+  const SPEED_SCALE = 100; // юнитов/с на единицу f
+
+  const lines = [
+    `${resX},${resY},${resZ},`,
+    `${minX},${minY},${minZ},`,
+    `${maxX},${maxY},${maxZ},`
+  ];
+
+  for (let z = 0; z < resZ; z++) {
+    for (let y = 0; y < resY; y++) {
+      for (let x = 0; x < resX; x++) {
+        const u = x / (resX - 1);
+        const v = y / (resY - 1); // v=0 -> minY (низ бокса)
+        const f = getFieldNorm(u, v, tick);
+
+        // Canvas Y вниз -> движок Y вверх: инвертируем один раз
+        const vx = ( f.fx * SPEED_SCALE).toFixed(4);
+        const vy = (-f.fy * SPEED_SCALE).toFixed(4);
+        const vz = (0).toFixed(4);
+
+        lines.push(`${vx},${vy},${vz},`);
+      }
+    }
+  }
+
+  const blob = new Blob([lines.join('\r\n')], { type: 'text/plain;charset=utf-8' });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = 'turbulence_rose.fga';
+  document.body.appendChild(a);
+  a.click();
+  document.body.removeChild(a);
+  URL.revokeObjectURL(url);
+}
+
+// ===== Экспорт Flow Map (.PNG) =====
+function exportFlowMap() {
+  const res = 256;
+  const c = document.createElement('canvas');
+  c.width = c.height = res;
+  const ctx = c.getContext('2d');
+  const img = ctx.createImageData(res, res);
+
+  // Первый проход: найти max |v| и сохранить поле
+  let maxV = 1e-6;
+  const field = new Float32Array(res * res * 2);
+
+  for (let y = 0; y < res; y++) {
+    for (let x = 0; x < res; x++) {
+      const u = x / (res - 1);
+      const v = 1 - y / (res - 1); // y=0 (верх изображения) -> верх Canvas
+      const f = getFieldNorm(u, v, tick);
+      const i = (y * res + x) * 2;
+      field[i]     =  f.fx;
+      field[i + 1] = -f.fy; // Y вверх для движка
+      const mag = Math.hypot(field[i], field[i + 1]);
+      if (mag > maxV) maxV = mag;
+    }
+  }
+
+  // Второй проход: кодируем в RGB
+  for (let y = 0; y < res; y++) {
+    for (let x = 0; x < res; x++) {
+      const i = (y * res + x) * 2;
+      const nx = field[i]     / maxV;
+      const ny = field[i + 1] / maxV;
+      const p = (y * res + x) * 4;
+      img.data[p]     = Math.round((nx * 0.5 + 0.5) * 255); // R = X
+      img.data[p + 1] = Math.round((ny * 0.5 + 0.5) * 255); // G = Y
+      img.data[p + 2] = 0;                                  // B = 0
+      img.data[p + 3] = 255;
+    }
+  }
+  ctx.putImageData(img, 0, 0);
+
+  c.toBlob(blob => {
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = 'turbulence_rose_flowmap.png';
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    URL.revokeObjectURL(url);
+  }, 'image/png');
+}
+
+// ===== Основной цикл =====
 let tick = 0;
 function animate() {
   tick++;
